@@ -15,8 +15,8 @@ from scipy.special import xlogy
 
 class GaussianMixtureModel:
 
-    def __init__(self, X : np.ndarray, M : int, BATCH_SIZE : int = 1, FR : float = 0.95) -> None:
-        
+    def __init__(self, X : np.ndarray, M : int, BATCH_SIZE : int = 1, FR : float = 1, DELAY : float = 0) -> None:
+
         self.X = X
 
         self.N, self.D = self.X.shape
@@ -24,6 +24,8 @@ class GaussianMixtureModel:
         self.M = M
 
         self.alpha_0 = 1
+
+        self.beta_0 = 1
 
         self.tau_0 = 1
 
@@ -57,6 +59,8 @@ class GaussianMixtureModel:
 
         self.alpha = np.zeros(shape = self.M)
 
+        self.beta = np.zeros(shape = self.M)
+
         self.tau = np.zeros(shape = self.M)
 
         self.mu = np.zeros(shape = (self.M, self.D))
@@ -71,15 +75,11 @@ class GaussianMixtureModel:
 
         self.E_log_p_Z_mid_pi_hat = 0
 
-        self.E_log_p_Z_mid_pi = 0
-
         self.E_log_p_Lambda = 0
 
         self.E_log_p_mu_mid_Lambda = 0
 
         self.E_log_p_X_mid_eta_hat = 0
-
-        self.E_log_p_X_mid_eta = 0
 
         self.E_log_p = 0
 
@@ -95,11 +95,15 @@ class GaussianMixtureModel:
 
         self.E_log_q = 0
 
+        self.ELBO_hat = 0
+
         self.ELBO = 0
 
         self.HISTORY = []
 
         self.FR = FR
+
+        self.DELAY = DELAY
 
         self.LR = 1
 
@@ -111,6 +115,10 @@ class GaussianMixtureModel:
 
         self.Lambda = np.zeros(shape = (self.M, self.D, self.D))
 
+        self.INDICES = np.arange(start = 0, stop = self.N)
+
+        self.STEP = 0
+
         self.EPOCHS = 0
 
         self.BATCH = 0
@@ -119,10 +127,6 @@ class GaussianMixtureModel:
 
         self.MINI_BATCH = np.zeros(shape = self.BATCH_SIZE)
 
-        self.STEP = 0
-
-        self.INDICES = np.arange(start = 0, stop = self.N)
-
         self.RAE = 0
 
         self.TIME = 0
@@ -130,6 +134,8 @@ class GaussianMixtureModel:
     def initialize_parameters(self) -> None:
 
         self.alpha = np.repeat(self.alpha_0, repeats = self.M)
+
+        self.beta = np.repeat(self.beta_0, repeats = self.M)
 
         self.tau = np.repeat(self.tau_0, repeats = self.M)
 
@@ -151,11 +157,11 @@ class GaussianMixtureModel:
 
     def update_E_log_pi(self) -> None:
 
-        self.E_log_pi = psi(1 + self.N_barra) - psi(1 + self.N_barra + self.alpha)
+        self.E_log_pi = psi(self.alpha) - psi(self.alpha + self.beta)
 
-        self.E_log_pi += np.cumsum(psi(self.alpha) - psi(1 + self.N_barra + self.alpha))
+        self.E_log_pi += np.cumsum(psi(self.beta) - psi(self.alpha + self.beta))
 
-        self.E_log_pi -= psi(self.alpha) - psi(1 + self.N_barra + self.alpha)
+        self.E_log_pi -= psi(self.beta) - psi(self.alpha + self.beta)
 
     def update_E_log_det_Lambda(self) -> None:
 
@@ -213,9 +219,13 @@ class GaussianMixtureModel:
 
     def update_alpha(self) -> None:
 
-        self.alpha = self.alpha_0 + np.cumsum(self.N_barra[::-1])[::-1]
+        self.alpha = self.alpha_0 + self.N_barra
 
-        self.alpha -= self.N_barra
+    def update_beta(self) -> None:
+
+        self.beta = self.beta_0 + np.cumsum(self.N_barra_hat[::-1])[::-1]
+
+        self.beta -= self.N_barra_hat
 
     def update_tau(self) -> None:
 
@@ -269,6 +279,8 @@ class GaussianMixtureModel:
 
         self.update_alpha()
 
+        self.update_beta()
+
         self.update_tau()
 
         self.update_mu()
@@ -281,27 +293,21 @@ class GaussianMixtureModel:
 
     def update_E_log_p_pi(self) -> None:
 
-        self.E_log_p_pi = (self.alpha_0 - 1)*(psi(self.alpha) - psi(1 + self.N_barra + self.alpha))
+        self.E_log_p_pi = (self.beta_0 - 1)*(psi(self.beta) - psi(self.alpha + self.beta))
 
-        self.E_log_p_pi += gammaln(1 + self.alpha_0) - gammaln(self.alpha_0)
+        self.E_log_p_pi += gammaln(1 + self.beta_0) - gammaln(self.beta_0)
 
         self.E_log_p_pi = self.E_log_p_pi[:-1].sum()
 
     def update_E_log_p_Z_mid_pi_hat(self) -> None:
 
-        self.E_log_p_Z_mid_pi_hat = psi(1 + self.N_barra_hat) - psi(1 + self.N_barra_hat + self.alpha)
+        self.E_log_p_Z_mid_pi_hat = psi(self.alpha) - psi(self.alpha + self.beta)
 
-        self.E_log_p_Z_mid_pi_hat += np.cumsum(psi(self.alpha) - psi(1 + self.N_barra_hat + self.alpha))
+        self.E_log_p_Z_mid_pi_hat += np.cumsum(psi(self.beta) - psi(self.alpha + self.beta))
 
-        self.E_log_p_Z_mid_pi_hat -= psi(self.alpha) - psi(1 + self.N_barra_hat + self.alpha)
+        self.E_log_p_Z_mid_pi_hat -= psi(self.beta) - psi(self.alpha + self.beta)
 
         self.E_log_p_Z_mid_pi_hat = self.N/self.BATCH_SIZE*np.sum(self.gamma_hat*self.E_log_p_Z_mid_pi_hat)
-
-    def update_E_log_p_Z_mid_pi(self) -> None:
-
-        self.update_E_log_p_Z_mid_pi_hat()
-
-        self.E_log_p_Z_mid_pi = (1 - self.LR)*self.E_log_p_Z_mid_pi + self.LR*self.E_log_p_Z_mid_pi_hat
 
     def update_E_log_p_Lambda(self) -> None:
 
@@ -335,21 +341,15 @@ class GaussianMixtureModel:
 
         self.E_log_p_X_mid_eta_hat = self.N/self.BATCH_SIZE*np.sum(self.gamma_hat*self.E_log_p_X_mid_eta_hat)/2
 
-    def update_E_log_p_X_mid_eta(self) -> None:
-
-        self.update_E_log_p_X_mid_eta_hat()
-
-        self.E_log_p_X_mid_eta = (1 - self.LR)*self.E_log_p_X_mid_eta + self.LR*self.E_log_p_X_mid_eta_hat
-
     def update_E_log_p(self) -> None:
 
         self.update_E_log_p_pi()
 
         self.E_log_p = self.E_log_p_pi
 
-        self.update_E_log_p_Z_mid_pi()
+        self.update_E_log_p_Z_mid_pi_hat()
 
-        self.E_log_p += self.E_log_p_Z_mid_pi
+        self.E_log_p += self.E_log_p_Z_mid_pi_hat
 
         self.update_E_log_p_Lambda()
 
@@ -359,17 +359,17 @@ class GaussianMixtureModel:
 
         self.E_log_p += self.E_log_p_mu_mid_Lambda
 
-        self.update_E_log_p_X_mid_eta()
+        self.update_E_log_p_X_mid_eta_hat()
 
-        self.E_log_p += self.E_log_p_X_mid_eta
+        self.E_log_p += self.E_log_p_X_mid_eta_hat
 
     def update_E_log_q_pi(self) -> None:
 
-        self.E_log_q_pi = (1 + self.N_barra + self.alpha - 2)*psi(1 + self.N_barra + self.alpha)
+        self.E_log_q_pi = (self.alpha + self.beta - 2)*psi(self.alpha + self.beta)
 
-        self.E_log_q_pi -= (1 + self.N_barra - 1)*psi(1 + self.N_barra) + (self.alpha - 1)*psi(self.alpha)
+        self.E_log_q_pi -= (self.alpha - 1)*psi(self.alpha) + (self.beta - 1)*psi(self.beta)
 
-        self.E_log_q_pi += gammaln(1 + self.N_barra + self.alpha) - gammaln(1 + self.N_barra) - gammaln(self.alpha)
+        self.E_log_q_pi += gammaln(self.alpha + self.beta) - gammaln(self.alpha) - gammaln(self.beta)
 
         self.E_log_q_pi = self.E_log_q_pi[:-1].sum()
 
@@ -378,12 +378,6 @@ class GaussianMixtureModel:
         self.E_log_q_Z_hat = xlogy(self.gamma_hat, self.gamma_hat)
 
         self.E_log_q_Z_hat = self.N/self.BATCH_SIZE*self.E_log_q_Z_hat.sum()
-
-    def update_E_log_q_Z(self) -> None:
-
-        self.update_E_log_q_Z_hat()
-
-        self.E_log_q_Z = (1 - self.LR)*self.E_log_q_Z + self.LR*self.E_log_q_Z_hat
 
     def update_E_log_q_Lambda(self) -> None:
 
@@ -407,9 +401,9 @@ class GaussianMixtureModel:
 
         self.E_log_q = self.E_log_q_pi
 
-        self.update_E_log_q_Z()
+        self.update_E_log_q_Z_hat()
 
-        self.E_log_q += self.E_log_q_Z
+        self.E_log_q += self.E_log_q_Z_hat
 
         self.update_E_log_q_Lambda()
 
@@ -419,25 +413,25 @@ class GaussianMixtureModel:
 
         self.E_log_q += self.E_log_q_mu_mid_Lambda
 
-    def update_ELBO(self) -> None:
+    def update_ELBO_hat(self) -> None:
 
         self.update_E_log_p()
 
-        self.ELBO = self.E_log_p
+        self.ELBO_hat = self.E_log_p
 
         self.update_E_log_q()
 
-        self.ELBO -= self.E_log_q
+        self.ELBO_hat -= self.E_log_q
 
-        self.HISTORY.append(self.ELBO)
+    def update_ELBO(self) -> None:
 
-    def update_STEP(self) -> None:
+        self.update_ELBO_hat()
 
-        self.STEP += 1
+        self.ELBO = (1 - self.LR)*self.ELBO + self.LR*self.ELBO_hat
 
     def update_LR(self) -> None:
 
-        self.LR = self.STEP**(-self.FR)
+        self.LR = (self.STEP + self.DELAY)**(-self.FR)
 
     def estimates_Z(self) -> None:
 
@@ -445,11 +439,11 @@ class GaussianMixtureModel:
 
     def estimates_pi(self) -> None:
 
-        self.pi = (1 + self.N_barra)/(1 + self.N_barra + self.alpha)
+        self.pi = self.alpha/(self.alpha + self.beta)
 
-        self.pi *= np.cumprod(self.alpha/(1 + self.N_barra + self.alpha))
+        self.pi *= np.cumprod(self.beta/(self.alpha + self.beta))
 
-        self.pi /= self.alpha/(1 + self.N_barra + self.alpha)
+        self.pi /= self.beta/(self.alpha + self.beta)
 
     def estimates_Sigma(self) -> None:
 
@@ -479,9 +473,9 @@ class GaussianMixtureModel:
 
             np.random.shuffle(self.INDICES)
 
-            for self.BATCH in np.arange(start = 1, stop = np.ceil(self.N/self.BATCH_SIZE) + 1, dtype = int):
+            self.RAE = self.ELBO
 
-                self.RAE = self.ELBO
+            for self.BATCH in np.arange(start = 1, stop = np.ceil(self.N/self.BATCH_SIZE) + 1, dtype = int):
 
                 self.update_MINI_BATCH()
 
@@ -489,13 +483,15 @@ class GaussianMixtureModel:
                 
                 self.update_ELBO()
 
-                self.update_STEP()
+                self.STEP += 1
 
                 self.update_LR()
 
-                self.RAE -= self.ELBO
+            self.HISTORY.append(self.ELBO)
 
-                self.RAE = np.abs(self.RAE/self.ELBO)
+            self.RAE -= self.ELBO
+
+            self.RAE = np.abs(self.RAE/self.ELBO)
 
             if self.RAE < TOL:
 
