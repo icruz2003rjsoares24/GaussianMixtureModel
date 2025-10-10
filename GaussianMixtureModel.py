@@ -1,4 +1,6 @@
 
+import time
+
 import numpy as np
 
 from scipy.special import gammaln
@@ -13,17 +15,13 @@ from scipy.special import xlogy
 
 class GaussianMixtureModel:
 
-    def __init__(self, X : np.ndarray, M : int, S : int = 1, FR : float = 1.0) -> None:
+    def __init__(self, X : np.ndarray, M : int, BATCH_SIZE : int = 1, FR : float = 0.95) -> None:
         
         self.X = X
 
         self.N, self.D = self.X.shape
 
         self.M = M
-
-        self.S = S
-
-        self.B = np.zeros(shape = self.S)
 
         self.alpha_0 = 1
 
@@ -99,6 +97,8 @@ class GaussianMixtureModel:
 
         self.ELBO = 0
 
+        self.HISTORY = []
+
         self.FR = FR
 
         self.LR = 1
@@ -111,9 +111,21 @@ class GaussianMixtureModel:
 
         self.Lambda = np.zeros(shape = (self.M, self.D, self.D))
 
-        self.IUC = 0
+        self.EPOCHS = 0
+
+        self.BATCH = 0
+
+        self.BATCH_SIZE = BATCH_SIZE
+
+        self.MINI_BATCH = np.zeros(shape = self.BATCH_SIZE)
+
+        self.STEP = 0
+
+        self.INDICES = np.arange(start = 0, stop = self.N)
 
         self.RAE = 0
+
+        self.TIME = 0
 
     def initialize_parameters(self) -> None:
 
@@ -129,9 +141,13 @@ class GaussianMixtureModel:
 
         self.Psi = np.tile(self.Psi_0, reps = (self.M, 1, 1))
 
-    def update_B(self) -> None:
+    def update_MINI_BATCH(self) -> None:
 
-        self.B = np.random.choice(self.N, size = self.S, replace = False)
+        LOWER = (self.BATCH - 1)*self.BATCH_SIZE
+
+        UPPER = min(self.BATCH*self.BATCH_SIZE, self.N)
+
+        self.MINI_BATCH = self.INDICES[LOWER:UPPER]
 
     def update_E_log_pi(self) -> None:
 
@@ -151,7 +167,7 @@ class GaussianMixtureModel:
 
     def update_gamma_hat(self) -> None:
 
-        self.gamma_hat = np.expand_dims(self.X[self.B], axis = 1) - np.expand_dims(self.mu, axis = 0)
+        self.gamma_hat = np.expand_dims(self.X[self.MINI_BATCH], axis = 1) - np.expand_dims(self.mu, axis = 0)
 
         self.gamma_hat = np.einsum('smD, mDd, smd -> sm', self.gamma_hat, self.Psi, self.gamma_hat)
 
@@ -163,11 +179,11 @@ class GaussianMixtureModel:
 
     def update_gamma(self) -> None:
 
-        self.gamma[self.B] = self.gamma_hat
+        self.gamma[self.MINI_BATCH] = self.gamma_hat
 
     def update_N_barra_hat(self) -> None:
 
-        self.N_barra_hat = self.N/self.S*self.gamma_hat.sum(axis = 0)
+        self.N_barra_hat = self.N/self.BATCH_SIZE*self.gamma_hat.sum(axis = 0)
 
     def update_N_barra(self) -> None:
 
@@ -175,7 +191,7 @@ class GaussianMixtureModel:
 
     def update_X_barra_hat(self) -> None:
 
-        self.X_barra_hat = self.N/self.S*(self.gamma_hat.T @ self.X[self.B])
+        self.X_barra_hat = self.N/self.BATCH_SIZE*(self.gamma_hat.T @ self.X[self.MINI_BATCH])
 
         self.X_barra_hat /= np.expand_dims(self.N_barra_hat, axis = 1)
 
@@ -185,9 +201,9 @@ class GaussianMixtureModel:
 
     def update_S_barra_hat(self) -> None:
 
-        self.S_barra_hat = np.expand_dims(self.X[self.B], axis = 1) - np.expand_dims(self.X_barra_hat, axis = 0)
+        self.S_barra_hat = np.expand_dims(self.X[self.MINI_BATCH], axis = 1) - np.expand_dims(self.X_barra_hat, axis = 0)
 
-        self.S_barra_hat =  self.N/self.S*np.einsum('nm, nmD, nmd -> mDd', self.gamma_hat, self.S_barra_hat, self.S_barra_hat)
+        self.S_barra_hat =  self.N/self.BATCH_SIZE*np.einsum('nm, nmD, nmd -> mDd', self.gamma_hat, self.S_barra_hat, self.S_barra_hat)
 
         self.S_barra_hat /= np.expand_dims(self.N_barra_hat, axis = (1, 2))
 
@@ -279,7 +295,7 @@ class GaussianMixtureModel:
 
         self.E_log_p_Z_mid_pi_hat -= psi(self.alpha) - psi(1 + self.N_barra_hat + self.alpha)
 
-        self.E_log_p_Z_mid_pi_hat = self.N/self.S*np.sum(self.gamma_hat*self.E_log_p_Z_mid_pi_hat)
+        self.E_log_p_Z_mid_pi_hat = self.N/self.BATCH_SIZE*np.sum(self.gamma_hat*self.E_log_p_Z_mid_pi_hat)
 
     def update_E_log_p_Z_mid_pi(self) -> None:
 
@@ -309,7 +325,7 @@ class GaussianMixtureModel:
 
     def update_E_log_p_X_mid_eta_hat(self) -> None:
 
-        self.E_log_p_X_mid_eta_hat = np.expand_dims(self.X[self.B], axis = 1) - np.expand_dims(self.mu, axis = 0)
+        self.E_log_p_X_mid_eta_hat = np.expand_dims(self.X[self.MINI_BATCH], axis = 1) - np.expand_dims(self.mu, axis = 0)
 
         self.E_log_p_X_mid_eta_hat = np.einsum('nmD, mDd, nmd -> nm', self.E_log_p_X_mid_eta_hat, self.Psi, self.E_log_p_X_mid_eta_hat)
 
@@ -317,7 +333,7 @@ class GaussianMixtureModel:
 
         self.E_log_p_X_mid_eta_hat -= self.D/self.tau + self.D*np.log(2*np.pi)
 
-        self.E_log_p_X_mid_eta_hat = self.N/self.S*np.sum(self.gamma_hat*self.E_log_p_X_mid_eta_hat)/2
+        self.E_log_p_X_mid_eta_hat = self.N/self.BATCH_SIZE*np.sum(self.gamma_hat*self.E_log_p_X_mid_eta_hat)/2
 
     def update_E_log_p_X_mid_eta(self) -> None:
 
@@ -361,7 +377,7 @@ class GaussianMixtureModel:
 
         self.E_log_q_Z_hat = xlogy(self.gamma_hat, self.gamma_hat)
 
-        self.E_log_q_Z_hat = self.N/self.S*self.E_log_q_Z_hat.sum()
+        self.E_log_q_Z_hat = self.N/self.BATCH_SIZE*self.E_log_q_Z_hat.sum()
 
     def update_E_log_q_Z(self) -> None:
 
@@ -413,9 +429,15 @@ class GaussianMixtureModel:
 
         self.ELBO -= self.E_log_q
 
+        self.HISTORY.append(self.ELBO)
+
+    def update_STEP(self) -> None:
+
+        self.STEP += 1
+
     def update_LR(self) -> None:
 
-        self.LR = self.IUC**(-self.FR)
+        self.LR = self.STEP**(-self.FR)
 
     def estimates_Z(self) -> None:
 
@@ -447,32 +469,48 @@ class GaussianMixtureModel:
 
         self.estimates_Lambda()
 
-    def fit_parameters(self, MAX : int = 1000, TOL : float = 1e-6) -> None:
+    def fit_parameters(self, MAX_EPOCHS : int = 100, TOL : float = 1e-3) -> None:
+
+        self.TIME = time.perf_counter()
 
         self.initialize_parameters()
 
-        for self.IUC in np.arange(start = 1, stop = MAX + 1):
+        for self.EPOCHS in np.arange(start = 1, stop = MAX_EPOCHS + 1):
 
-            self.RAE = self.ELBO
+            np.random.shuffle(self.INDICES)
 
-            self.update_B()
+            for self.BATCH in np.arange(start = 1, stop = np.ceil(self.N/self.BATCH_SIZE) + 1, dtype = int):
 
-            self.update_parameters()
+                self.RAE = self.ELBO
 
-            self.update_ELBO()
+                self.update_MINI_BATCH()
 
-            self.update_LR()
+                self.update_parameters()
+                
+                self.update_ELBO()
 
-            self.RAE -= self.ELBO
+                self.update_STEP()
 
-            self.RAE = np.abs(self.RAE/self.ELBO)
+                self.update_LR()
+
+                self.RAE -= self.ELBO
+
+                self.RAE = np.abs(self.RAE/self.ELBO)
 
             if self.RAE < TOL:
 
+                print(f'O algoritmo Convergiu em {self.EPOCHS} Época(s) com um RAE de {self.RAE:0.10f}\n')
+
                 break
+
+            print(f'RAE (Época {self.EPOCHS}): {self.RAE:0.10f}\n')
 
         self.estimates_parameters()
 
-        print(f'Iterações Até Convergir: {self.IUC}\n')
+        self.TIME = time.perf_counter() - self.TIME
 
-        print(f'Erro Absoluto Relativo: {self.RAE:0.5f}')
+        if self.RAE > TOL:
+
+            print(f'O algoritmo não Convergiu\n')
+
+        print(f'Tempo Total em Segundos: {self.TIME:0.10f}')
